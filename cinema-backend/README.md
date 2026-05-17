@@ -25,7 +25,17 @@ Pełny system rezerwacji kina: **Spring Boot 3 (Java 17) + PostgreSQL** backend 
 
 ## Endpointy REST
 
-Wszystkie endpointy są pod prefixem `/api`. Pełny CRUD dla każdej encji:
+Wszystkie endpointy są pod prefixem `/api`. Pełny CRUD dla każdej encji.
+
+### Auth — `/api/auth` (publiczne — bez logowania)
+- `POST /api/auth/register` — `{ email, password (min 6), firstName, lastName }` → `{ token, userId, email, role, customerId, customerFullName }`. Tworzy User (ROLE_CUSTOMER) + Customer.
+- `POST /api/auth/login` — `{ email, password }` → ten sam payload.
+- `GET  /api/auth/me` — wymaga `Authorization: Bearer <token>`, zwraca dane zalogowanego użytkownika.
+
+### Reguły dostępu (Spring Security)
+- **Publiczne (GET bez logowania):** `/api/movies`, `/api/screenings`, `/api/halls`, `/api/seats`, `/api/screenings/{id}/seats/taken`
+- **ROLE_ADMIN only:** wszystkie POST/PUT/DELETE na katalog (movies, halls, seats, screenings) + pełny dostęp do `/api/customers` i `/api/tickets`
+- **Authenticated** (admin lub klient): `/api/reservations/**` — klient widzi i edytuje tylko swoje rezerwacje (filtrowanie w kontrolerze), admin widzi wszystkie. Tylko admin może oznaczyć rezerwację jako `PAID` lub edytować jej linki (customer/screening) przez `PUT`.
 
 ### Movies — `/api/movies`
 - `GET    /api/movies`         — lista wszystkich filmów

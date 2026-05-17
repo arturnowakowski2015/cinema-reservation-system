@@ -8,9 +8,12 @@ import com.cinema.exception.SeatUnavailableException;
 import com.cinema.mapper.EntityMapper;
 import com.cinema.repository.*;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
 import java.util.HashSet;
@@ -30,22 +33,53 @@ public class ReservationController {
     private final SeatRepository seatRepository;
     private final TicketRepository ticketRepository;
 
+    private boolean isAdmin(User user) {
+        return user != null && user.getRole() == Role.ROLE_ADMIN;
+    }
+
+    private void assertCanAccess(Reservation r, User user) {
+        if (isAdmin(user)) return;
+        if (user == null || user.getCustomer() == null
+                || !user.getCustomer().getId().equals(r.getCustomer().getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not your reservation.");
+        }
+    }
+
     @GetMapping
-    public List<ReservationDto> findAll() {
-        return repository.findAll().stream().map(EntityMapper::toDto).toList();
+    public List<ReservationDto> findAll(@AuthenticationPrincipal User user) {
+        List<Reservation> list;
+        if (isAdmin(user)) {
+            list = repository.findAll();
+        } else if (user != null && user.getCustomer() != null) {
+            list = repository.findByCustomerIdOrderByCreatedAtDesc(user.getCustomer().getId());
+        } else {
+            list = List.of();
+        }
+        return list.stream().map(EntityMapper::toDto).toList();
     }
 
     @GetMapping("/{id}")
-    public ReservationDto findOne(@PathVariable Long id) {
+    public ReservationDto findOne(@PathVariable Long id, @AuthenticationPrincipal User user) {
         Reservation r = repository.findById(id).orElseThrow(() -> new NotFoundException("Reservation not found: " + id));
+        assertCanAccess(r, user);
         return EntityMapper.toDto(r);
     }
 
     @PostMapping
     @Transactional
-    public ReservationDto create(@RequestBody ReservationRequest request) {
-        Customer customer = customerRepository.findById(request.getCustomerId())
-                .orElseThrow(() -> new NotFoundException("Customer not found: " + request.getCustomerId()));
+    public ReservationDto create(@RequestBody ReservationRequest request, @AuthenticationPrincipal User user) {
+        // Customers can only create reservations for themselves; admin may pass any customerId
+        Customer customer;
+        if (isAdmin(user)) {
+            customer = customerRepository.findById(request.getCustomerId())
+                    .orElseThrow(() -> new NotFoundException("Customer not found: " + request.getCustomerId()));
+        } else {
+            if (user == null || user.getCustomer() == null) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Customer profile required.");
+            }
+            customer = user.getCustomer();
+        }
+
         Screening screening = screeningRepository.findById(request.getScreeningId())
                 .orElseThrow(() -> new NotFoundException("Screening not found: " + request.getScreeningId()));
 
@@ -57,13 +91,11 @@ public class ReservationController {
                 .map(ReservationRequest.ReservationTicketRequest::getSeatId)
                 .toList();
 
-        // 1) No duplicate seats inside the same request
         Set<Long> uniqueSeats = new HashSet<>(seatIds);
         if (uniqueSeats.size() != seatIds.size()) {
             throw new SeatUnavailableException("Duplicate seats in the same reservation.");
         }
 
-        // 2) All seats must belong to the screening's hall
         for (Long seatId : seatIds) {
             Seat seat = seatRepository.findById(seatId)
                     .orElseThrow(() -> new NotFoundException("Seat not found: " + seatId));
@@ -74,7 +106,6 @@ public class ReservationController {
             }
         }
 
-        // 3) None of the seats may already be taken by an active (non-cancelled) reservation for the same screening
         List<Ticket> conflicts = ticketRepository.findConflicts(
                 screening.getId(), seatIds, ReservationStatus.CANCELLED, null
         );
@@ -107,13 +138,20 @@ public class ReservationController {
     }
 
     @PatchMapping("/{id}/status")
-    public ReservationDto updateStatus(@PathVariable Long id, @RequestBody Map<String, String> body) {
+    public ReservationDto updateStatus(@PathVariable Long id,
+                                       @RequestBody Map<String, String> body,
+                                       @AuthenticationPrincipal User user) {
         Reservation r = repository.findById(id).orElseThrow(() -> new NotFoundException("Reservation not found: " + id));
+        assertCanAccess(r, user);
         String status = body.get("status");
         if (status == null) throw new IllegalArgumentException("status is required");
         ReservationStatus newStatus = ReservationStatus.valueOf(status);
 
-        // If re-activating a previously cancelled reservation, ensure its seats are not now taken by others
+        // Non-admin customers cannot mark as PAID directly (in a real system that'd be the payment flow)
+        if (!isAdmin(user) && newStatus == ReservationStatus.PAID) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only admin can mark reservations as PAID.");
+        }
+
         if (r.getStatus() == ReservationStatus.CANCELLED && newStatus != ReservationStatus.CANCELLED) {
             List<Long> seatIds = r.getTickets().stream().map(t -> t.getSeat().getId()).toList();
             if (!seatIds.isEmpty()) {
@@ -135,8 +173,15 @@ public class ReservationController {
 
     @PutMapping("/{id}")
     @Transactional
-    public ReservationDto update(@PathVariable Long id, @RequestBody ReservationRequest request) {
+    public ReservationDto update(@PathVariable Long id,
+                                 @RequestBody ReservationRequest request,
+                                 @AuthenticationPrincipal User user) {
         Reservation r = repository.findById(id).orElseThrow(() -> new NotFoundException("Reservation not found: " + id));
+        assertCanAccess(r, user);
+        // Only admin may reassign customer / screening
+        if (!isAdmin(user)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only admin can edit reservation links.");
+        }
         if (request.getCustomerId() != null) {
             Customer customer = customerRepository.findById(request.getCustomerId())
                     .orElseThrow(() -> new NotFoundException("Customer not found: " + request.getCustomerId()));
@@ -151,8 +196,9 @@ public class ReservationController {
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> delete(@PathVariable Long id) {
-        if (!repository.existsById(id)) throw new NotFoundException("Reservation not found: " + id);
+    public ResponseEntity<Void> delete(@PathVariable Long id, @AuthenticationPrincipal User user) {
+        Reservation r = repository.findById(id).orElseThrow(() -> new NotFoundException("Reservation not found: " + id));
+        assertCanAccess(r, user);
         repository.deleteById(id);
         return ResponseEntity.noContent().build();
     }

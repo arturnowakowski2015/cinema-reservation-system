@@ -15,10 +15,9 @@ export default function ScreeningsPage() {
   const { data: halls = [] } = useGetHallsQuery();
   const [createScreening, createState] = useCreateScreeningMutation();
   const [deleteScreening] = useDeleteScreeningMutation();
-
   const [form, setForm] = useState({ dateTime: "", movieId: "", hallNumber: "" });
 
-  const submit = async (e) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       await createScreening({

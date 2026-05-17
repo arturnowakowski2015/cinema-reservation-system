@@ -1,11 +1,6 @@
 import React, { useState } from "react";
 import { toast } from "sonner";
-import {
-  useGetSeatsQuery,
-  useCreateSeatMutation,
-  useDeleteSeatMutation,
-  useGetHallsQuery,
-} from "@/store/api";
+import { useGetSeatsQuery, useCreateSeatMutation, useDeleteSeatMutation, useGetHallsQuery } from "@/store/api";
 import { PageHeader, Card, Button, Input, Label, Select, Table, Empty, ErrorBox } from "@/components/ui-kit";
 
 export default function SeatsPage() {
@@ -14,10 +9,9 @@ export default function SeatsPage() {
   const { data: halls = [] } = useGetHallsQuery();
   const [createSeat, createState] = useCreateSeatMutation();
   const [deleteSeat] = useDeleteSeatMutation();
-
   const [form, setForm] = useState({ rowNumber: "", seatNumber: "", hallNumber: "" });
 
-  const submit = async (e) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       await createSeat({

@@ -15,13 +15,13 @@ export default function MoviesPage() {
   const [deleteMovie] = useDeleteMovieMutation();
 
   const [form, setForm] = useState({ title: "", durationMinutes: "" });
-  const [editing, setEditing] = useState(null);
+  const [editing, setEditing] = useState<number | null>(null);
 
-  const submit = async (e) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const payload = { title: form.title, durationMinutes: Number(form.durationMinutes) };
     try {
-      if (editing) {
+      if (editing !== null) {
         await updateMovie({ id: editing, ...payload }).unwrap();
         toast.success("Movie updated");
       } else {
@@ -30,22 +30,8 @@ export default function MoviesPage() {
       }
       setForm({ title: "", durationMinutes: "" });
       setEditing(null);
-    } catch (err) {
-      toast.error("Operation failed");
-    }
-  };
-
-  const startEdit = (m) => {
-    setEditing(m.id);
-    setForm({ title: m.title, durationMinutes: String(m.durationMinutes) });
-  };
-
-  const remove = async (id) => {
-    try {
-      await deleteMovie(id).unwrap();
-      toast.success("Movie deleted");
     } catch {
-      toast.error("Delete failed");
+      toast.error("Operation failed");
     }
   };
 
@@ -58,30 +44,18 @@ export default function MoviesPage() {
         <form onSubmit={submit} className="grid grid-cols-1 md:grid-cols-[1fr_180px_auto_auto] gap-3 items-end">
           <div>
             <Label>Title</Label>
-            <Input
-              data-testid="movie-title-input"
-              required
-              value={form.title}
-              onChange={(e) => setForm({ ...form, title: e.target.value })}
-              className="w-full"
-            />
+            <Input data-testid="movie-title-input" required value={form.title}
+              onChange={(e) => setForm({ ...form, title: e.target.value })} className="w-full" />
           </div>
           <div>
             <Label>Duration (min)</Label>
-            <Input
-              data-testid="movie-duration-input"
-              type="number"
-              required
-              min={1}
-              value={form.durationMinutes}
-              onChange={(e) => setForm({ ...form, durationMinutes: e.target.value })}
-              className="w-full"
-            />
+            <Input data-testid="movie-duration-input" type="number" required min={1} value={form.durationMinutes}
+              onChange={(e) => setForm({ ...form, durationMinutes: e.target.value })} className="w-full" />
           </div>
           <Button type="submit" disabled={createState.isLoading} data-testid="movie-submit-btn">
-            {editing ? "Update" : "Add"}
+            {editing !== null ? "Update" : "Add"}
           </Button>
-          {editing && (
+          {editing !== null && (
             <Button type="button" variant="ghost" onClick={() => { setEditing(null); setForm({ title: "", durationMinutes: "" }); }}>
               Cancel
             </Button>
@@ -89,11 +63,7 @@ export default function MoviesPage() {
         </form>
       </Card>
 
-      {isLoading ? (
-        <Empty>Loading...</Empty>
-      ) : movies.length === 0 ? (
-        <Empty>No movies yet — add your first one above.</Empty>
-      ) : (
+      {isLoading ? <Empty>Loading...</Empty> : movies.length === 0 ? <Empty>No movies yet — add your first one above.</Empty> : (
         <Table headers={["ID", "Title", "Duration", "Actions"]}>
           {movies.map((m) => (
             <tr key={m.id} data-testid={`movie-row-${m.id}`} className="hover:bg-zinc-900/50">
@@ -102,8 +72,11 @@ export default function MoviesPage() {
               <td className="px-4 py-3 text-zinc-400">{m.durationMinutes} min</td>
               <td className="px-4 py-3">
                 <div className="flex gap-2">
-                  <Button variant="secondary" onClick={() => startEdit(m)} data-testid={`edit-movie-${m.id}`}>Edit</Button>
-                  <Button variant="danger" onClick={() => remove(m.id)} data-testid={`delete-movie-${m.id}`}>Delete</Button>
+                  <Button variant="secondary" onClick={() => { setEditing(m.id); setForm({ title: m.title, durationMinutes: String(m.durationMinutes) }); }} data-testid={`edit-movie-${m.id}`}>Edit</Button>
+                  <Button variant="danger" onClick={async () => {
+                    try { await deleteMovie(m.id).unwrap(); toast.success("Deleted"); }
+                    catch { toast.error("Delete failed"); }
+                  }} data-testid={`delete-movie-${m.id}`}>Delete</Button>
                 </div>
               </td>
             </tr>

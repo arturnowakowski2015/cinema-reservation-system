@@ -13,8 +13,8 @@ User dostarczył encje JPA (Film, Sala, Miejsce, Seans, Bilet, Rezerwacja) w ję
 
 ```
 /app
-├── cinema-backend/  Spring Boot 3 (Java 17) + Spring Data JPA + PostgreSQL
-└── frontend/        React 19 + Redux Toolkit + RTK Query + Tailwind
+├── cinema-backend/  Spring Boot 3 (Java 17) + Spring Data JPA + Spring Security + JWT + PostgreSQL
+└── frontend/        React 19 + TypeScript + Redux Toolkit + RTK Query + Tailwind
 ```
 
 Entity translation:
@@ -84,10 +84,36 @@ yarn start
 Frontend reads `REACT_APP_API_URL` (default `http://localhost:8080`).
 
 ## Status
-- ✅ Frontend compiles cleanly (lint passing), live at preview URL
-- ✅ All CRUD UI rendered & navigation works
-- ⚠️ Backend Spring Boot is delivered as source files — must be run locally (Java/Maven/PostgreSQL not available in container)
-- ✅ Optimistic updates implemented for Reservation create/cancel/delete
+- ✅ Frontend kompiluje się czysto w TypeScript (`No issues found`), live na preview URL
+- ✅ Pełna migracja JSX → TSX zakończona
+- ✅ JWT auth (Spring Security + jjwt) zaimplementowany w backendzie
+- ✅ Auth slice + ProtectedRoute + Login/Register/CustomerDashboard w TS
+- ⚠️ Backend Spring Boot dostarczony jako pliki źródłowe — uruchom lokalnie (Java/Maven/PostgreSQL nie w kontenerze)
+
+## Implementacja JWT + TypeScript + Customer Dashboard (sesja 3, 2026-01)
+
+### Backend
+- `pom.xml` + `spring-boot-starter-security` + `jjwt 0.12.6`
+- `User` entity (email/passwordHash/role/customer 1:1) + `Role` enum + `UserRepository`
+- `JwtService` (HS256, 24h expiry) + `JwtAuthFilter` (Bearer header) + `SecurityConfig` (stateless, role-based)
+- `AuthController` (`/register`, `/login`, `/me`) + `AuthService` (BCrypt) + `AdminSeeder` (CommandLineRunner)
+- `ReservationController` — filtruje listę po zalogowanym Customer; tylko admin może `PUT` lub `PAID`
+- Endpoint security:
+  - Public GET: `/api/movies`, `/api/screenings`, `/api/halls`, `/api/seats`, `/api/screenings/{id}/seats/taken`
+  - Admin POST/PUT/DELETE na katalog + pełne `customers` + `tickets`
+  - Authenticated `reservations` (ownership w kontrolerze)
+
+### Frontend
+- `tsconfig.json`, `@types/react`, `@types/react-dom`, `@types/node` zainstalowane, `react-app-env.d.ts` z deklaracjami CSS i `NodeJS.ProcessEnv`
+- `types/api.ts` — wszystkie DTO/interfejsy
+- `store/authSlice.ts` — JWT/user w localStorage (persistencja)
+- `store/store.ts` — typed `useAppDispatch`/`useAppSelector`
+- `store/api.ts` — RTK Query z `prepareHeaders` (Bearer), 401 → auto-logout
+- `components/ProtectedRoute.tsx` — wymaga roli lub redirect na login
+- `App.tsx` — routing z RootRedirect (admin → /movies, customer → /dashboard), Header pokazuje email + Logout
+- `pages/LoginPage.tsx` + `pages/RegisterPage.tsx`
+- `pages/CustomerDashboard.tsx` — 3 widoki: Overview (statystyki + nadchodzące), Catalog (lista seansów), My Reservations (z możliwością anulowania) + `BookDialog` modal do rezerwacji
+- Wszystkie admin pages przepisane w TS
 
 ## Next Action Items / Backlog
 - P1: Live integration test once user runs Spring Boot locally
