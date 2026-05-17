@@ -1,0 +1,102 @@
+package com.cinema.controller;
+
+import com.cinema.dto.ReservationDto;
+import com.cinema.dto.ReservationRequest;
+import com.cinema.entity.*;
+import com.cinema.exception.NotFoundException;
+import com.cinema.mapper.EntityMapper;
+import com.cinema.repository.*;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+
+@RestController
+@RequestMapping("/api/reservations")
+@RequiredArgsConstructor
+public class ReservationController {
+
+    private final ReservationRepository repository;
+    private final CustomerRepository customerRepository;
+    private final ScreeningRepository screeningRepository;
+    private final SeatRepository seatRepository;
+
+    @GetMapping
+    public List<ReservationDto> findAll() {
+        return repository.findAll().stream().map(EntityMapper::toDto).toList();
+    }
+
+    @GetMapping("/{id}")
+    public ReservationDto findOne(@PathVariable Long id) {
+        Reservation r = repository.findById(id).orElseThrow(() -> new NotFoundException("Reservation not found: " + id));
+        return EntityMapper.toDto(r);
+    }
+
+    @PostMapping
+    @Transactional
+    public ReservationDto create(@RequestBody ReservationRequest request) {
+        Customer customer = customerRepository.findById(request.getCustomerId())
+                .orElseThrow(() -> new NotFoundException("Customer not found: " + request.getCustomerId()));
+        Screening screening = screeningRepository.findById(request.getScreeningId())
+                .orElseThrow(() -> new NotFoundException("Screening not found: " + request.getScreeningId()));
+
+        Reservation reservation = Reservation.builder()
+                .customer(customer)
+                .screening(screening)
+                .createdAt(LocalDateTime.now())
+                .status(ReservationStatus.PENDING)
+                .build();
+
+        if (request.getTickets() != null) {
+            for (ReservationRequest.ReservationTicketRequest tReq : request.getTickets()) {
+                Seat seat = seatRepository.findById(tReq.getSeatId())
+                        .orElseThrow(() -> new NotFoundException("Seat not found: " + tReq.getSeatId()));
+                Ticket ticket = Ticket.builder()
+                        .seat(seat)
+                        .reservation(reservation)
+                        .finalPrice(tReq.getFinalPrice())
+                        .build();
+                reservation.getTickets().add(ticket);
+            }
+        }
+
+        return EntityMapper.toDto(repository.save(reservation));
+    }
+
+    @PatchMapping("/{id}/status")
+    public ReservationDto updateStatus(@PathVariable Long id, @RequestBody Map<String, String> body) {
+        Reservation r = repository.findById(id).orElseThrow(() -> new NotFoundException("Reservation not found: " + id));
+        String status = body.get("status");
+        if (status == null) throw new IllegalArgumentException("status is required");
+        r.setStatus(ReservationStatus.valueOf(status));
+        return EntityMapper.toDto(repository.save(r));
+    }
+
+    @PutMapping("/{id}")
+    @Transactional
+    public ReservationDto update(@PathVariable Long id, @RequestBody ReservationRequest request) {
+        Reservation r = repository.findById(id).orElseThrow(() -> new NotFoundException("Reservation not found: " + id));
+        if (request.getCustomerId() != null) {
+            Customer customer = customerRepository.findById(request.getCustomerId())
+                    .orElseThrow(() -> new NotFoundException("Customer not found: " + request.getCustomerId()));
+            r.setCustomer(customer);
+        }
+        if (request.getScreeningId() != null) {
+            Screening screening = screeningRepository.findById(request.getScreeningId())
+                    .orElseThrow(() -> new NotFoundException("Screening not found: " + request.getScreeningId()));
+            r.setScreening(screening);
+        }
+        return EntityMapper.toDto(repository.save(r));
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> delete(@PathVariable Long id) {
+        if (!repository.existsById(id)) throw new NotFoundException("Reservation not found: " + id);
+        repository.deleteById(id);
+        return ResponseEntity.noContent().build();
+    }
+}
