@@ -41,6 +41,26 @@ public class TicketController {
                 .orElseThrow(() -> new NotFoundException("Seat not found: " + dto.getSeatId()));
         Reservation reservation = reservationRepository.findById(dto.getReservationId())
                 .orElseThrow(() -> new NotFoundException("Reservation not found: " + dto.getReservationId()));
+
+        // Validate hall match
+        if (!seat.getHall().getNumber().equals(reservation.getScreening().getHall().getNumber())) {
+            throw new com.cinema.exception.SeatUnavailableException(
+                    "Seat belongs to a different hall than the reservation's screening hall."
+            );
+        }
+        // Validate not already taken for this screening (active reservations)
+        var conflicts = repository.findConflicts(
+                reservation.getScreening().getId(),
+                java.util.List.of(seat.getId()),
+                com.cinema.entity.ReservationStatus.CANCELLED,
+                reservation.getId()
+        );
+        if (!conflicts.isEmpty()) {
+            throw new com.cinema.exception.SeatUnavailableException(
+                    "Seat " + seat.getId() + " is already reserved for this screening."
+            );
+        }
+
         Ticket t = Ticket.builder()
                 .seat(seat)
                 .reservation(reservation)

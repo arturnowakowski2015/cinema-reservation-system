@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import { toast } from "sonner";
 import {
   useGetReservationsQuery,
@@ -8,6 +8,7 @@ import {
   useGetCustomersQuery,
   useGetScreeningsQuery,
   useGetSeatsQuery,
+  useGetTakenSeatsQuery,
 } from "@/store/api";
 import { PageHeader, Card, Button, Input, Label, Select, Table, Empty, ErrorBox } from "@/components/ui-kit";
 
@@ -21,7 +22,7 @@ export default function ReservationsPage() {
   const { data: reservations = [], isLoading, error } = useGetReservationsQuery();
   const { data: customers = [] } = useGetCustomersQuery();
   const { data: screenings = [] } = useGetScreeningsQuery();
-  const { data: seats = [] } = useGetSeatsQuery();
+  const { data: allSeats = [] } = useGetSeatsQuery();
 
   const [createReservation, createState] = useCreateReservationMutation();
   const [updateStatus] = useUpdateReservationStatusMutation();
@@ -33,6 +34,31 @@ export default function ReservationsPage() {
     tickets: [{ seatId: "", finalPrice: "" }],
   });
 
+  // Find the selected screening to know which hall its seats live in
+  const selectedScreening = useMemo(
+    () => screenings.find((s) => String(s.id) === String(form.screeningId)),
+    [screenings, form.screeningId]
+  );
+
+  // Only fetch taken seats when a screening is picked
+  const { data: takenData } = useGetTakenSeatsQuery(
+    form.screeningId ? Number(form.screeningId) : undefined,
+    { skip: !form.screeningId }
+  );
+  const takenSeatIds = useMemo(() => new Set(takenData?.takenSeatIds || []), [takenData]);
+
+  // Seats limited to the screening's hall
+  const eligibleSeats = useMemo(() => {
+    if (!selectedScreening) return [];
+    return allSeats.filter((s) => s.hallNumber === selectedScreening.hallNumber);
+  }, [allSeats, selectedScreening]);
+
+  // Track seats already chosen inside the current form (avoid choosing the same seat twice)
+  const seatsChosenInForm = useMemo(
+    () => new Set(form.tickets.map((t) => Number(t.seatId)).filter(Boolean)),
+    [form.tickets]
+  );
+
   const addTicket = () => setForm({ ...form, tickets: [...form.tickets, { seatId: "", finalPrice: "" }] });
   const removeTicket = (i) => setForm({ ...form, tickets: form.tickets.filter((_, idx) => idx !== i) });
   const setTicket = (i, key, val) => {
@@ -41,8 +67,22 @@ export default function ReservationsPage() {
     setForm({ ...form, tickets: next });
   };
 
+  const onScreeningChange = (val) => {
+    // Reset chosen seats whenever screening changes (different hall => different seats)
+    setForm({ ...form, screeningId: val, tickets: [{ seatId: "", finalPrice: "" }] });
+  };
+
   const submit = async (e) => {
     e.preventDefault();
+    // Client-side guard: any ticket pointing to a taken seat?
+    const conflicts = form.tickets
+      .map((t) => Number(t.seatId))
+      .filter((sid) => takenSeatIds.has(sid));
+    if (conflicts.length > 0) {
+      toast.error("Some selected seats are already taken. Please pick different ones.");
+      return;
+    }
+
     const payload = {
       customerId: Number(form.customerId),
       screeningId: Number(form.screeningId),
@@ -55,8 +95,8 @@ export default function ReservationsPage() {
       await createReservation(payload).unwrap();
       toast.success("Reservation created (optimistic)");
       setForm({ customerId: "", screeningId: "", tickets: [{ seatId: "", finalPrice: "" }] });
-    } catch {
-      toast.error("Reservation rolled back");
+    } catch (err) {
+      toast.error(err?.data?.error || "Reservation rolled back");
     }
   };
 
@@ -64,8 +104,8 @@ export default function ReservationsPage() {
     try {
       await updateStatus({ id, status }).unwrap();
       toast.success(`Status → ${status}`);
-    } catch {
-      toast.error("Rolled back");
+    } catch (err) {
+      toast.error(err?.data?.error || "Rolled back");
     }
   };
 
@@ -82,7 +122,7 @@ export default function ReservationsPage() {
     <div data-testid="reservations-page">
       <PageHeader
         title="Reservations"
-        subtitle="Create/cancel reservations with RTK Query optimistic updates."
+        subtitle="Create/cancel reservations with RTK Query optimistic updates. Taken seats are blocked."
       />
       <ErrorBox error={error} />
 
@@ -103,7 +143,7 @@ export default function ReservationsPage() {
             <div>
               <Label>Screening</Label>
               <Select required value={form.screeningId}
-                onChange={(e) => setForm({ ...form, screeningId: e.target.value })}
+                onChange={(e) => onScreeningChange(e.target.value)}
                 data-testid="reservation-screening-select" className="w-full">
                 <option value="">-- choose --</option>
                 {screenings.map((s) => (
@@ -117,35 +157,73 @@ export default function ReservationsPage() {
 
           <div>
             <div className="flex items-center justify-between mb-2">
-              <Label>Tickets (seats)</Label>
-              <Button type="button" variant="ghost" onClick={addTicket} data-testid="add-ticket-btn">+ Add ticket</Button>
+              <Label>
+                Tickets (seats){" "}
+                {selectedScreening && (
+                  <span className="text-zinc-500 normal-case tracking-normal ml-2">
+                    {takenSeatIds.size} seat(s) taken in Hall #{selectedScreening.hallNumber}
+                  </span>
+                )}
+              </Label>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={addTicket}
+                disabled={!form.screeningId}
+                data-testid="add-ticket-btn"
+              >
+                + Add ticket
+              </Button>
             </div>
-            <div className="space-y-2">
-              {form.tickets.map((t, i) => (
-                <div key={i} className="grid grid-cols-[1fr_140px_auto] gap-2">
-                  <Select required value={t.seatId}
-                    onChange={(e) => setTicket(i, "seatId", e.target.value)}
-                    data-testid={`ticket-seat-${i}`}>
-                    <option value="">-- seat --</option>
-                    {seats.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        Hall #{s.hallNumber} · Row {s.rowNumber} · Seat {s.seatNumber}
-                      </option>
-                    ))}
-                  </Select>
-                  <Input type="number" step="0.01" required placeholder="Price"
-                    value={t.finalPrice}
-                    onChange={(e) => setTicket(i, "finalPrice", e.target.value)}
-                    data-testid={`ticket-price-${i}`} />
-                  {form.tickets.length > 1 && (
-                    <Button type="button" variant="ghost" onClick={() => removeTicket(i)}>×</Button>
-                  )}
-                </div>
-              ))}
-            </div>
+
+            {!form.screeningId ? (
+              <div className="text-sm text-zinc-500 italic py-3 px-4 bg-zinc-950 border border-dashed border-zinc-800 rounded-md">
+                Select a screening first to see available seats.
+              </div>
+            ) : eligibleSeats.length === 0 ? (
+              <div className="text-sm text-amber-400 py-3 px-4 bg-amber-500/5 border border-amber-500/20 rounded-md">
+                No seats configured for Hall #{selectedScreening?.hallNumber}. Add seats first.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {form.tickets.map((t, i) => (
+                  <div key={i} className="grid grid-cols-[1fr_140px_auto] gap-2">
+                    <Select required value={t.seatId}
+                      onChange={(e) => setTicket(i, "seatId", e.target.value)}
+                      data-testid={`ticket-seat-${i}`}>
+                      <option value="">-- seat --</option>
+                      {eligibleSeats.map((s) => {
+                        const isTaken = takenSeatIds.has(s.id);
+                        const isChosenElsewhere =
+                          seatsChosenInForm.has(s.id) && Number(t.seatId) !== s.id;
+                        const disabled = isTaken || isChosenElsewhere;
+                        return (
+                          <option key={s.id} value={s.id} disabled={disabled}>
+                            Row {s.rowNumber} · Seat {s.seatNumber}
+                            {isTaken ? " — taken" : ""}
+                            {!isTaken && isChosenElsewhere ? " — already chosen above" : ""}
+                          </option>
+                        );
+                      })}
+                    </Select>
+                    <Input type="number" step="0.01" required placeholder="Price"
+                      value={t.finalPrice}
+                      onChange={(e) => setTicket(i, "finalPrice", e.target.value)}
+                      data-testid={`ticket-price-${i}`} />
+                    {form.tickets.length > 1 && (
+                      <Button type="button" variant="ghost" onClick={() => removeTicket(i)}>×</Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
-          <Button type="submit" disabled={createState.isLoading} data-testid="reservation-submit-btn">
+          <Button
+            type="submit"
+            disabled={createState.isLoading || !form.screeningId || eligibleSeats.length === 0}
+            data-testid="reservation-submit-btn"
+          >
             Create Reservation
           </Button>
         </form>

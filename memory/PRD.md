@@ -33,26 +33,31 @@ Entity translation:
 - pom.xml — Spring Boot 3.3.4, Java 17, Spring Web, Spring Data JPA, PostgreSQL driver, Lombok, Validation
 - application.yml — PostgreSQL config (env-driven), Hibernate ddl-auto=update
 - Entities (8): Movie, Hall, Seat, Screening, Customer, Ticket, Reservation, ReservationStatus
-- Repositories (7) — Spring Data JPA
+- Repositories (7) — Spring Data JPA. `TicketRepository` has custom JPQL queries for screening-level conflict detection.
 - DTOs (8) — clean API contracts, breaks JPA circular refs
 - EntityMapper — Entity ↔ DTO
-- Controllers (7) — Full CRUD for all entities under `/api/*`
+- Controllers (8 — added `ScreeningSeatsController`) — Full CRUD for all entities under `/api/*`
 - CorsConfig — open CORS for dev
-- GlobalExceptionHandler — clean 400/404 responses
-- Reservation endpoint: `POST /api/reservations` accepts nested tickets; `PATCH /api/reservations/{id}/status` for status changes
+- GlobalExceptionHandler — clean 400/404/409 responses with `SeatUnavailableException`
+- **Seat availability validation** (prevents double-booking):
+  - `POST /api/reservations` — rejects duplicate seats, wrong-hall seats, and seats already booked by active (non-CANCELLED) reservations → `409 Conflict`
+  - `POST /api/tickets` — same checks for direct ticket creation
+  - `PATCH /api/reservations/{id}/status` — re-activating a CANCELLED reservation re-runs the conflict check
+  - `GET /api/screenings/{id}/seats/taken` — returns taken seat IDs for the frontend picker
 
 ### Frontend React (`/app/frontend`)
 - Redux Toolkit + react-redux installed
 - `src/store/store.js` — store with RTK Query middleware
-- `src/store/api.js` — RTK Query API slice covering ALL 7 entities (~28 endpoints)
-- **Optimistic updates** implemented via `onQueryStarted` + `updateQueryData`:
-  - `createReservation` — temp record inserted instantly, replaced on success, rolled back on error
-  - `updateReservationStatus` — status flips instantly, rolled back on error
-  - `deleteReservation` — removed instantly, rolled back on error
+- `src/store/api.js` — RTK Query API slice covering ALL 7 entities (~29 endpoints) + `getTakenSeats`
+- **Optimistic updates** for `createReservation`, `updateReservationStatus`, `deleteReservation` with rollback on error. All reservation mutations also invalidate the `TakenSeats` tag so the picker refreshes.
 - 7 pages: Movies, Halls, Seats, Screenings, Customers, Reservations, Tickets — full CRUD UI
-- Custom UI kit (Button, Input, Select, Table, Card, etc.) — dark theme with amber accents
-- `sonner` toasts for feedback
-- Friendly error messaging when backend is unreachable
+- **ReservationsPage** seat picker:
+  - Selecting a screening filters seats to that screening's hall
+  - Taken seats are visually disabled in the dropdown with "— taken" suffix
+  - Seats already chosen in another ticket of the same form are also disabled
+  - Submit button disabled until screening picked & seats exist; client-side guard before submit
+  - Server `409 Conflict` errors are surfaced via toast
+- Custom UI kit, dark theme with amber accents, sonner toasts, friendly error messaging
 - All interactive elements have unique `data-testid`
 
 ### Documentation

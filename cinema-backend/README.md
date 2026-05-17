@@ -66,9 +66,14 @@ Wszystkie endpointy są pod prefixem `/api`. Pełny CRUD dla każdej encji:
 - `GET    /api/reservations`
 - `GET    /api/reservations/{id}`
 - `POST   /api/reservations`       — `{ customerId, screeningId, tickets: [{ seatId, finalPrice }] }`
+  - **Validates** that seats: (a) are not duplicated in the same request, (b) belong to the screening's hall, (c) are not already booked by an active (non-CANCELLED) reservation. Returns `409 Conflict` on violation.
 - `PUT    /api/reservations/{id}`
 - `PATCH  /api/reservations/{id}/status`  — `{ status: "PAID" | "CANCELLED" | "PENDING" }`
+  - **Validates** re-activation: if reservation was `CANCELLED` and you try to set it back to active, conflict check is re-run.
 - `DELETE /api/reservations/{id}`
+
+### Screening — taken seats helper
+- `GET    /api/screenings/{id}/seats/taken` — returns `{ "takenSeatIds": [12, 35, ...] }` (active reservations only). Used by the frontend seat picker to disable unavailable seats.
 
 ### Tickets — `/api/tickets`
 - `GET    /api/tickets`

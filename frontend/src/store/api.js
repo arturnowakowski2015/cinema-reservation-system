@@ -13,6 +13,7 @@ export const cinemaApi = createApi({
     "Customer",
     "Reservation",
     "Ticket",
+    "TakenSeats",
   ],
   endpoints: (b) => ({
     // ============ MOVIES ============
@@ -125,6 +126,12 @@ export const cinemaApi = createApi({
           : [{ type: "Reservation", id: "LIST" }],
     }),
 
+    // Taken seats for a screening (used by the seat picker to grey out unavailable seats)
+    getTakenSeats: b.query({
+      query: (screeningId) => `/screenings/${screeningId}/seats/taken`,
+      providesTags: ["TakenSeats"],
+    }),
+
     // OPTIMISTIC create — insert temp record immediately, replace with server response,
     // rollback on error.
     createReservation: b.mutation({
@@ -163,7 +170,10 @@ export const cinemaApi = createApi({
           patch.undo();
         }
       },
-      invalidatesTags: [{ type: "Reservation", id: "LIST" }],
+      invalidatesTags: (r, e, a) => [
+        { type: "Reservation", id: "LIST" },
+        "TakenSeats",
+      ],
     }),
 
     // OPTIMISTIC status update — flip status immediately, rollback if API fails.
@@ -186,7 +196,7 @@ export const cinemaApi = createApi({
           patchList.undo();
         }
       },
-      invalidatesTags: (r, e, a) => [{ type: "Reservation", id: a.id }],
+      invalidatesTags: (r, e, a) => [{ type: "Reservation", id: a.id }, "TakenSeats"],
     }),
 
     // OPTIMISTIC delete — remove from list immediately, rollback if API fails.
@@ -205,7 +215,7 @@ export const cinemaApi = createApi({
           patch.undo();
         }
       },
-      invalidatesTags: [{ type: "Reservation", id: "LIST" }],
+      invalidatesTags: [{ type: "Reservation", id: "LIST" }, "TakenSeats"],
     }),
 
     // ============ TICKETS ============
@@ -248,6 +258,7 @@ export const {
   useUpdateCustomerMutation,
   useDeleteCustomerMutation,
   useGetReservationsQuery,
+  useGetTakenSeatsQuery,
   useCreateReservationMutation,
   useUpdateReservationStatusMutation,
   useDeleteReservationMutation,
